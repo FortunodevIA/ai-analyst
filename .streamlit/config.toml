@@ -1,0 +1,32 @@
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#0B2454"
+backgroundColor = "#FFFDF9"
+secondaryBackgroundColor = "#FBF4E6"
+textColor = "#0B1F47"
+borderColor = "#EBDFC8"
+baseRadius = "12px"
+font = "Instrument Sans, sans-serif"
+headingFont = "Newsreader, Georgia, serif"
+
+[[theme.fontFaces]]
+family = "Instrument Sans"
+url = "app/static/instrument-sans.woff2"
+weight = "400 700"
+
+[[theme.fontFaces]]
+family = "Newsreader"
+url = "app/static/newsreader.woff2"
+weight = "400 600"
+
+[[theme.fontFaces]]
+family = "Newsreader"
+url = "app/static/newsreader-italique.woff2"
+weight = "400 600"
+style = "italic"

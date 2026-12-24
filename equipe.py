@@ -1,63 +1,70 @@
-
-
 import json
-import os
 
 import pandas as pd
-import pandasai as pai
-from crewai import LLM, Agent, Crew, Process, Task
-from crewai.tools import tool
-from litellm import completion
+from crewai import Agent, BaseLLM, Crew, Process, Task
 
-from model import CLE_API, MODELE
+from donnees import colonnes_finances, colonnes_numeriques, est_identifiant, trouver_categorie, trouver_dates
+from model import demander_ia
 from schema import PlanDashboard
 
 
-def _creer_outils(df: pd.DataFrame) -> list:
-    """Crée les 3 outils AUTOUR du df de l'utilisateur."""
-    sdf = pai.DataFrame(df)
+class IAEquipe(BaseLLM):
+    """Fait passer les agents par demander_ia() : Groq d'abord, OpenRouter en secours."""
 
-    @tool("decrire_donnees")
-    def decrire_donnees(question: str) -> str:
-        """Donne la structure du dataset : dimensions, colonnes, types, valeurs
-        manquantes, doublons et statistiques. À utiliser avant toute analyse.
-        Le paramètre question peut simplement valoir 'structure'."""
-        return "\n".join([
-            f"Dimensions : {df.shape[0]} lignes, {df.shape[1]} colonnes",
-            f"Colonnes et types : {df.dtypes.astype(str).to_dict()}",
-            f"Valeurs manquantes : {df.isna().sum().to_dict()}",
-            f"Doublons : {int(df.duplicated().sum())}",
-            f"Statistiques :\n{df.describe(include='all').to_string()}",
-        ])
+    def call(self, messages, *args, **kwargs) -> str:
+        if isinstance(messages, str):
+            messages = [{"role": "user", "content": messages}]
+        return demander_ia([{"role": m["role"], "content": m["content"]} for m in messages])
 
-    @tool("analyse_donnees")
-    def analyse_donnees(question: str) -> str:
-        """Pose une question en langage naturel sur le dataset et renvoie la
-        réponse calculée par PandasAI. Si la réponse commence par ECHEC,
-        reformule la question plus simplement (une seule opération)."""
-        os.makedirs("exports/charts/exports/charts", exist_ok=True)
-        try:
-            return str(sdf.chat(question))
-        except Exception as e:
-            return f"ECHEC : {type(e).__name__}: {e}"
 
-    @tool("verifier_kpis")
-    def verifier_kpis(question: str) -> str:
-        """Recalcule avec pandas, sans LLM, les chiffres de référence du dataset :
-        total et moyenne de chaque colonne numérique, et total par catégorie
-        pour chaque colonne texte. Le paramètre question peut valoir 'kpis'."""
-        numeriques = df.select_dtypes("number").columns
-        categories = [c for c in df.select_dtypes(exclude="number").columns if df[c].nunique() <= 30]
-        controle = {"nombre_lignes": int(len(df))}
-        for col in numeriques:
-            controle[f"total_{col}"] = round(float(df[col].sum()), 2)
-            controle[f"moyenne_{col}"] = round(float(df[col].mean()), 2)
-            for cat in categories:
-                totaux = df.groupby(cat)[col].sum().sort_values(ascending=False)
-                controle[f"{col}_par_{cat}"] = {str(k): round(float(v), 2) for k, v in totaux.items()}
-        return json.dumps(controle, ensure_ascii=False)
+def _decrire(df: pd.DataFrame) -> str:
+    """Structure et qualité des données, calculées par pandas."""
+    return "\n".join([
+        f"Dimensions : {df.shape[0]} lignes, {df.shape[1]} colonnes",
+        f"Colonnes et types : {df.dtypes.astype(str).to_dict()}",
+        f"Valeurs manquantes : {df.isna().sum().to_dict()}",
+        f"Doublons : {int(df.duplicated().sum())}",
+    ])
 
-    return [decrire_donnees, analyse_donnees, verifier_kpis]
+
+def _chiffres_de_reference(df: pd.DataFrame) -> str:
+    """Totaux, moyennes, répartitions et évolution par mois, calculés par pandas (sans IA).
+    Volontairement court : les versions gratuites limitent le texte envoyé par minute."""
+    date_col, dates = trouver_dates(df)
+    numeriques = [c for c in colonnes_numeriques(df) if not est_identifiant(c)][:4]
+    categories = [c for c in trouver_categorie(df, date_col) if not est_identifiant(c)][:4]
+    chiffres = {"nombre_lignes": int(len(df))}
+
+    def court(serie) -> dict:
+        return {str(k)[:60]: round(float(v), 2) for k, v in serie.items()}
+
+    for cat in categories:
+        effectifs = df[cat].value_counts()
+        chiffres[f"nombre_lignes_par_{cat} ({min(8, len(effectifs))} premiers sur {len(effectifs)})"] = court(effectifs.head(8))
+    for col in numeriques:
+        chiffres[f"total_{col}"] = round(float(df[col].sum()), 2)
+        chiffres[f"moyenne_{col}"] = round(float(df[col].mean()), 2)
+        for cat in categories:
+            totaux = df.groupby(cat)[col].sum().sort_values(ascending=False)
+            chiffres[f"{col}_par_{cat} ({min(8, len(totaux))} premiers sur {len(totaux)})"] = court(totaux.head(8))
+        if dates is not None:
+            chiffres[f"{col}_par_mois"] = court(df[col].groupby(dates.dt.to_period("M")).sum().tail(12))
+    ventes, cout, gain = colonnes_finances(df)
+    if ventes and (gain or cout):       # sans ces taux, l'IA confond « petit montant » et « peu rentable »
+        benefice = df[gain] if gain else df[ventes] - df[cout]
+        if df[ventes].sum() > 0:
+            chiffres["taux_de_marge_global_%"] = round(float(benefice.sum() / df[ventes].sum() * 100), 1)
+        for cat in categories:
+            tetes = df.groupby(cat)[ventes].sum().sort_values(ascending=False).head(8)
+            taux = (benefice.groupby(df[cat]).sum()[tetes.index] / tetes[tetes > 0] * 100).dropna().sort_values(ascending=False)
+            chiffres[f"taux_de_marge_%_par_{cat} (du plus rentable au moins rentable, parmi les {len(taux)} plus gros montants)"] = {
+                str(k)[:60]: round(float(v), 1) for k, v in taux.items()}
+    return json.dumps(chiffres, ensure_ascii=False)
+
+
+def _lire_plan(contenu: str) -> PlanDashboard:
+    """Lit le JSON situé entre la première { et la dernière } et le valide."""
+    return PlanDashboard.model_validate_json(contenu[contenu.find("{"): contenu.rfind("}") + 1])
 
 
 def _texte_vers_plan(texte: str, colonnes: list[str]) -> PlanDashboard:
@@ -68,73 +75,75 @@ def _texte_vers_plan(texte: str, colonnes: list[str]) -> PlanDashboard:
         f"qui respecte ce schéma : {schema}. "
         f"Pour axe_x et axe_y, utilise uniquement ces noms de colonnes exacts : {colonnes}."
     )
-    reponse = completion(
-        model=MODELE,
-        api_key=CLE_API,
-        messages=[{"role": "system", "content": consigne}, {"role": "user", "content": texte}],
-    )
-    contenu = reponse.choices[0].message.content
-    # Garde seulement ce qui est entre la première { et la dernière }
-    contenu = contenu[contenu.find("{"): contenu.rfind("}") + 1]
-    return PlanDashboard.model_validate_json(contenu)
+    contenu = demander_ia([{"role": "system", "content": consigne}, {"role": "user", "content": texte}])
+    return _lire_plan(contenu)
 
 
 def lancer_analyse(df: pd.DataFrame) -> PlanDashboard:
-    """Lance les 3 agents sur df et renvoie le plan du dashboard validé."""
-    decrire_donnees, analyse_donnees, verifier_kpis = _creer_outils(df)
-    llm = LLM(model=MODELE, api_key=CLE_API)
+    """Lance les 3 agents sur df et renvoie le plan du dashboard validé.
+
+    pandas calcule tous les chiffres AVANT, et les agents les reçoivent directement :
+    chaque agent ne fait qu'un appel à l'IA, au lieu d'une série de questions."""
+    chiffres = _chiffres_de_reference(df)
+    colonnes = list(df.columns)
+    llm = IAEquipe(model="groq-puis-openrouter")
     explorateur = Agent(
         role="Expert en exploration et qualité des données",
         goal="Comprendre le dataset et préparer l'analyse métier.",
-        backstory="Tu fais du data profiling. Tu utilises decrire_donnees avant toute conclusion "
-                  "et tu n'inventes jamais de chiffres.",
-        tools=[decrire_donnees], llm=llm, max_iter=5, verbose=True,
+        backstory="Tu fais du data profiling. Tu vas à l'essentiel et n'inventes jamais de chiffres.",
+        llm=llm, max_iter=2,
     )
     analyste = Agent(
         role="Senior Data Analyst et expert en data visualisation",
         goal="Choisir les KPI, les graphiques et les recommandations les plus utiles au métier.",
-        backstory="Tu as 10 ans d'expérience en BI. Tu calcules avec analyse_donnees et tu "
-                  "n'inventes aucun chiffre. Si l'outil renvoie ECHEC, tu reformules plus simplement.",
-        tools=[analyse_donnees], llm=llm, max_iter=10, verbose=True,
+        backstory="Tu as 10 ans d'expérience en BI. Tu n'utilises que les chiffres de référence fournis.",
+        llm=llm, max_iter=2,
     )
     verificateur = Agent(
         role="Auditeur qualité des analyses",
         goal="Garantir l'exactitude de chaque chiffre du dashboard.",
-        backstory="Tu ne fais confiance à aucun chiffre sans le recalculer avec verifier_kpis. "
+        backstory="Tu compares chaque chiffre aux chiffres de référence calculés par pandas. "
                   "Tu corriges les erreurs et signales ce qui n'est pas vérifiable.",
-        tools=[verifier_kpis], llm=llm, max_iter=6, verbose=True,
+        llm=llm, max_iter=2,
     )
 
-    colonnes = list(df.columns)
     # Ce que la fonction dessiner() de app.py sait afficher : 1 colonne texte en X, 1 colonne numérique en Y
-    REGLE_GRAPHIQUES = (
-        "Pour chaque graphique, axe_x est UNE colonne texte et axe_y est UNE colonne numérique, "
+    regle_graphiques = (
+        "Pour chaque graphique, axe_x est UNE colonne texte ou de dates et axe_y est UNE colonne numérique, "
         f"choisies exactement parmi {colonnes}. "
         "N'additionne pas et ne combine pas plusieurs colonnes dans un même graphique."
     )
+    regle_marge = (
+        "Rentabilité et marge se jugent UNIQUEMENT avec les taux_de_marge des chiffres de référence, jamais avec le montant "
+        "ou le bénéfice total. Sans taux_de_marge, ne dis rien sur la rentabilité. "
+    )
+    reference = f"\n\nChiffres de référence calculés par pandas :\n{chiffres}"
     t_exploration = Task(
-        description="Utilise decrire_donnees. Décris chaque colonne, la qualité des données "
-                    "et propose 3 questions métier utiles.",
-        expected_output="Description des colonnes, diagnostic qualité et 3 questions métier.",
+        description="Résume les colonnes et la qualité des données, puis propose 3 questions métier utiles. "
+                    f"10 lignes maximum.\n\n{_decrire(df)}",
+        expected_output="Résumé des colonnes, diagnostic qualité et 3 questions métier, en 10 lignes maximum.",
         agent=explorateur,
     )
     t_dashboard = Task(
-        description="Conçois un dashboard : 3 à 4 KPI calculés avec analyse_donnees, "
-                    "2 graphiques (type barres ou ligne). "
-                    f"{REGLE_GRAPHIQUES} "
+        description="Conçois un dashboard : 3 à 4 KPI tirés des chiffres de référence, "
+                    f"3 graphiques de types différents : barres, anneau (colonne de moins de 8 valeurs) et ligne (colonne de dates). {regle_graphiques} "
                     "Ajoute une couleur principale HEX, la disposition, un rapport métier de 5 lignes "
-                    "et 3 à 5 recommandations concrètes fondées sur les chiffres.",
-        expected_output="KPI avec valeurs, 2 graphiques, couleur HEX, disposition, rapport, recommandations.",
+                    "et 3 à 5 recommandations concrètes fondées sur les chiffres. "
+                    f"{regle_marge}"
+                    "Écris pour un commerçant : français simple, phrases courtes et complètes, sans mots anglais ni jargon. "
+                    f"Mets l'unité après chaque montant (FCFA si les colonnes le disent).{reference}",
+        expected_output="KPI avec valeurs, 3 graphiques, couleur HEX, disposition, rapport, recommandations.",
         agent=analyste,
         context=[t_exploration],
     )
+    schema = json.dumps(PlanDashboard.model_json_schema(), ensure_ascii=False)
     t_verification = Task(
-        description="Recalcule les KPI avec verifier_kpis et compare avec l'analyste. "
-                    "Corrige les valeurs fausses. "
-                    f"Vérifie aussi les graphiques : {REGLE_GRAPHIQUES} "
-                    "Produis le plan final complet.",
-        expected_output="Tableau des KPI (nom, valeur, statut JUSTE / CORRIGE / NON_VERIFIABLE), "
-                        "puis les graphiques, la couleur, la disposition, le rapport et les recommandations.",
+        description="Compare chaque chiffre de l'analyste (KPI, rapport, recommandations) aux chiffres de référence "
+                    "et corrige ceux qui sont faux. Corrige aussi toute phrase que les chiffres contredisent. " + regle_marge +
+                    "Statut de chaque KPI : JUSTE, CORRIGE ou NON_VERIFIABLE. "
+                    f"Vérifie aussi les graphiques : {regle_graphiques} "
+                    f"Réponds uniquement avec un objet JSON qui respecte ce schéma : {schema}{reference}",
+        expected_output="Le plan final complet, uniquement sous forme d'objet JSON.",
         agent=verificateur,
         context=[t_dashboard],
     )
@@ -143,7 +152,9 @@ def lancer_analyse(df: pd.DataFrame) -> PlanDashboard:
         agents=[explorateur, analyste, verificateur],
         tasks=[t_exploration, t_dashboard, t_verification],
         process=Process.sequential,
-        verbose=True,
     )
-    resultat = equipe.kickoff()      # dans un fichier .py : kickoff() normal, sans await
-    return _texte_vers_plan(resultat.raw, colonnes)
+    texte = equipe.kickoff().raw
+    try:
+        return _lire_plan(texte)
+    except ValueError:      # JSON mal formé : un appel de plus pour le remettre en forme
+        return _texte_vers_plan(texte, colonnes)

@@ -33,12 +33,9 @@ Données (CSV / Excel / SQL)
 ┌───────────────────────── Équipe CrewAI ─────────────────────────┐
 │ 1. Explorateur   → structure et qualité des données             │
 │ 2. Analyste      → KPI, graphiques, rapport, recommandations    │
-│ 3. Vérificateur  → recalcule chaque KPI avec pandas (sans LLM)  │
+│ 3. Vérificateur  → compare chaque KPI aux chiffres de pandas    │
 └──────────────────────────────────────────────────────────────────┘
-        │  texte final
-        ▼
-Conversion en JSON (appel LLM séparé, sans outil)
-        │
+        │  JSON
         ▼
 Validation Pydantic (PlanDashboard)
         │
@@ -48,11 +45,11 @@ Tableau de bord Streamlit : KPI · graphiques · rapport · recommandations
 
 **Principe de conception** : les agents réfléchissent, le code calcule et vérifie.
 
-| Agent | Rôle | Outil |
+| Agent | Rôle | Données reçues |
 |---|---|---|
-| Explorateur | Décrit les colonnes, la qualité des données, propose des questions métier | `decrire_donnees` |
-| Analyste | Choisit les KPI, les graphiques et les recommandations | `analyse_donnees` (PandasAI) |
-| Vérificateur | Recalcule les KPI et corrige les erreurs | `verifier_kpis` (pandas, déterministe) |
+| Explorateur | Décrit les colonnes, la qualité des données, propose des questions métier | description calculée par pandas |
+| Analyste | Choisit les KPI, les graphiques et les recommandations | chiffres de référence (pandas) |
+| Vérificateur | Compare les KPI aux chiffres de référence et corrige les erreurs | chiffres de référence (pandas) |
 
 ---
 
@@ -64,7 +61,7 @@ Python 3.11 · Streamlit · PandasAI · CrewAI · LiteLLM · Pydantic · Plotly 
 
 ## Installation
 
-Prérequis : [uv](https://docs.astral.sh/uv/) et une clé API d'un fournisseur de LLM (le projet utilise Claude Haiku d'Anthropic par défaut).
+Prérequis : [uv](https://docs.astral.sh/uv/) et une clé API d'un fournisseur de LLM (le projet utilise Groq, puis OpenRouter en secours).
 
 ```bash
 git clone https://github.com/TON_PSEUDO/ai-analyst.git
@@ -72,11 +69,14 @@ cd ai-analyst
 uv sync
 ```
 
-Créez un fichier `.env` à la racine du projet :
+Créez un fichier `.env` à la racine du projet, avec une clé ou les deux :
 
 ```
-ANTHROPIC_API_KEY=votre_cle_api
+GROQ_API_KEY=votre_cle_groq
+OPENROUTER_API_KEY=votre_cle_openrouter
 ```
+
+L'application essaie Groq en premier (rapide), puis OpenRouter si Groq refuse.
 
 > Le fichier `.env` est ignoré par Git : votre clé n'est jamais publiée.
 
@@ -91,8 +91,8 @@ uv run streamlit run app.py
 L'application s'ouvre dans le navigateur à l'adresse `http://localhost:8501`.
 
 1. Chargez un fichier ou une table dans la barre latérale.
-2. Onglet **Discussion** : posez vos questions.
-3. Onglet **Analyse & dashboard** : cliquez sur **Lancer l'analyse complète** (environ 2 minutes).
+2. Page **Analyse IA** : posez vos questions.
+3. Page **Rapports** : cliquez sur **Lancer l'analyse complète** (environ une minute).
 
 ---
 
@@ -100,7 +100,11 @@ L'application s'ouvre dans le navigateur à l'adresse `http://localhost:8501`.
 
 ```
 ai-analyst/
-├── app.py              # Interface Streamlit : chargement, chat, tableau de bord
+├── app.py              # Interface Streamlit : les quatre pages
+├── style.css           # Apparence et animations
+├── images/             # Logo
+├── static/             # Polices et photos
+├── test_app.py         # Tests sans appel à l'IA
 ├── equipe.py           # Équipe CrewAI : outils, 3 agents, tâches, conversion JSON
 ├── model.py            # Configuration du LLM et questions à PandasAI
 ├── donnees.py          # Chargement des fichiers et des tables SQL
@@ -115,14 +119,14 @@ ai-analyst/
 
 ## Changer de modèle
 
-Dans `model.py`, modifiez deux lignes :
+Dans `.env`, ajoutez une de ces lignes :
 
-```python
-MODELE = "anthropic/claude-haiku-5-5"
-CLE_API = os.getenv("ANTHROPIC_API_KEY")
+```
+GROQ_MODEL=openai/gpt-oss-120b
+OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free
 ```
 
-Exemples d'autres valeurs possibles : `groq/openai/gpt-oss-120b` avec `GROQ_API_KEY`, ou un modèle OpenRouter avec `OPENROUTER_API_KEY`.
+Les versions gratuites sont limitées en nombre de requêtes par jour et, pour Groq, en quantité de texte par minute.
 
 ---
 

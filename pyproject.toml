@@ -1,0 +1,21 @@
+[project]
+name = "ai-analyst"
+version = "0.1.0"
+description = "AI Analyst - Parle a tes donnees"
+requires-python = ">=3.11"
+dependencies = [
+    "streamlit",
+    "pandas",
+    "pandasai",
+    "pandasai-litellm",
+    "crewai",
+    "litellm",
+    "pydantic",
+    "plotly",
+    "sqlalchemy",
+    "python-dotenv",
+    "openpyxl",
+]
+
+[tool.uv]
+package = false

@@ -8,3 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Secrets et fichiers produits par l'application
+.env
+*.log
+exports/
