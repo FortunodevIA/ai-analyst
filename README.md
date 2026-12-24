@@ -11,7 +11,7 @@ Discutez avec vos données en langage naturel et obtenez un tableau de bord vér
 ## Fonctionnalités
 
 - **Chargement des données** : fichier CSV ou Excel, ou table d'une base de données (SQLite, PostgreSQL… via SQLAlchemy).
-- **Chat avec les données** : questions en langage naturel, réponses en texte, tableau ou graphique (PandasAI), avec le code Python généré consultable.
+- **Chat avec les données** : questions en langage naturel, réponses en texte, tableau ou graphique (PandasAI).
 - **Analyse complète par 3 agents IA** (CrewAI) :
   - indicateurs clés (KPI) avec un statut de vérification : **JUSTE**, **CORRIGÉ** ou **NON VÉRIFIABLE** ;
   - graphiques interactifs (Plotly) ;
@@ -133,7 +133,7 @@ Les versions gratuites sont limitées en nombre de requêtes par jour et, pour G
 ## Limites
 
 - Les graphiques utilisent une colonne catégorielle et une colonne numérique (somme par catégorie).
-- Une analyse complète prend quelques minutes et consomme des crédits API.
+- Une analyse complète prend environ une minute et consomme des crédits API.
 - L'application déployée en ligne ne peut pas lire une base SQLite située sur l'ordinateur de l'utilisateur : utilisez un fichier ou une base accessible sur Internet.
 
 ---

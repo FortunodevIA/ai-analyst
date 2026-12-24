@@ -205,6 +205,25 @@ def test_boutons_ia(monkeypatch):
     assert not at.exception and any("Rapport de test" in h.proto.body for h in at.get("html"))
 
 
+def test_reponse_sans_code_et_avec_unite(monkeypatch):
+    """Le commerçant voit « 1 424 250 FCFA », jamais le code Python de l'IA."""
+    total = "sql = \"\"\"SELECT SUM(montant_total_fcfa) AS total_ventes FROM t\"\"\"\nresult = {'type': 'number'}"
+    monkeypatch.setattr(model, "poser_question", lambda df, q: {"type": "number", "valeur": 1424250, "code": total})
+    at, _ = ouvrir(pd.DataFrame({"ville": ["A", "B", "A"], "montant": [1, 2, 3]}), page="Analyse IA")
+    at.button(key="idee_0").click().run()
+    assert not at.exception and any("1\u00a0424\u00a0250\u00a0FCFA" in m.value for m in at.markdown)
+    assert not at.code and not any("calcul" in e.label for e in at.expander)
+    # L'unité n'apparaît que si le calcul porte vraiment sur des montants
+    codes = {11: "df['montant_total_fcfa'].mean()", 12: None, 13: "SELECT COUNT(*) FROM t WHERE montant_fcfa > 5",
+             14: "SELECT SUM(quantite) FROM t", 15: "SELECT SUM(benefice_fcfa) / SUM(montant_fcfa) FROM t",
+             16: "SELECT MAX(age) FROM t"}
+    at.session_state["messages"] = [{"role": "assistant", "contenu": {"type": "number", "valeur": v, "code": c}}
+                                    for v, c in codes.items()]
+    at.run()
+    assert not at.exception
+    assert [m.value for m in at.markdown if m.value.startswith("**")] == ["**11\u00a0FCFA**"] + [f"**{v}**" for v in range(12, 17)]
+
+
 def test_echec_du_rapport_affiche(monkeypatch):
     def echec(df):
         raise model.IAIndisponible("quota épuisé")

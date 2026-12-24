@@ -628,6 +628,16 @@ def tableau_de_reponse(tableau: pd.DataFrame) -> None:
     st.dataframe(tableau, width="stretch", hide_index=True, column_config=reglages)
 
 
+def unite_de_reponse(code: str | None) -> str:
+    """« FCFA » si le calcul ne fait qu'agréger des montants. Dans le doute (nombre de ventes, taux…) : rien."""
+    code = (code or "").lower()
+    if re.search(r"count|len\(|quantit|nombre|nunique|corr|taux|pourcent|[/%]", code):
+        return ""
+    colonnes = re.findall(r"\b(?:sum|avg|min|max)\(\s*[\"'`]?(\w+)", code)
+    colonnes += re.findall(r"\[[\"'](\w+)[\"']\]\.(?:sum|mean|median|min|max)\(", code)
+    return "\u00a0FCFA" if colonnes and all(est_montant(c) for c in colonnes) else ""
+
+
 def afficher_reponse(reponse: dict) -> None:
     valeur = reponse.get("valeur")
     if isinstance(valeur, pd.DataFrame):
@@ -641,11 +651,9 @@ def afficher_reponse(reponse: dict) -> None:
     elif reponse.get("type") == "chart":
         st.image(valeur)
     else:
-        st.markdown(nombre(valeur, 0 if float(valeur).is_integer() else 2)
-                    if reponse.get("type") == "number" and pd.notna(valeur) else str(valeur))
-    if reponse.get("code"):
-        with st.expander("Voir le calcul"):
-            st.code(reponse["code"], language="python")
+        if reponse.get("type") == "number" and pd.notna(valeur):
+            valeur = f"**{nombre(valeur, 0 if float(valeur).is_integer() else 2)}{unite_de_reponse(reponse.get('code'))}**"
+        st.markdown(str(valeur))
 
 
 def montrer_question() -> None:
