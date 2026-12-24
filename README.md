@@ -138,6 +138,21 @@ Les versions gratuites sont limitées en nombre de requêtes par jour et, pour G
 
 ---
 
-## Auteur
+## Auteurs
 
-**Ahmadou Moukhtar Kane** – étudiant en Mastère professionnel Ingénierie IA, Université Centrale de Tunis.
+### Fortuno – auteur de cette version
+
+Étudiant ivoirien en informatique à Abidjan 🇨🇮 et développeur autodidacte, passionné d'intelligence artificielle.
+
+- 🎓 **L2 Intelligence Artificielle et Robotique** à l'UVCI
+- 🎓 **L2 MIAGE** à l'UPB
+- 💻 Python, Django, Node.js
+- 🚀 Créateur d'**EduQuiz**, une application qui génère des QCM à partir de documents PDF grâce à l'IA
+
+**Dans ce projet :** nouvelle interface pour PC et téléphone, graphiques sur toutes les pages, IA gratuite (Groq, puis OpenRouter en secours).
+
+[GitHub](https://github.com/FortunodevIA) · [LinkedIn](https://www.linkedin.com/in/fortuno-dev-ia-0a419a246)
+
+### Projet d'origine
+
+Cette version est basée sur [ai-analyst](https://github.com/ahmadoumoukhtark-cpu/ai-analyst), créé par **Ahmadou Moukhtar Kane**, étudiant en Mastère professionnel Ingénierie IA, Université Centrale de Tunis.
