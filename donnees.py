@@ -9,7 +9,8 @@ MOTS_DATE = ("date", "jour")
 MOTS_MONTANT = ("chiffre", "montant", "total", "vente", "revenu", "recette", "prix", "amount", "sales", "revenue", "fcfa",
                 "benefice", "bénéfice", "marge", "cout", "coût")
 MOTS_IDENTIFIANT = {"id", "code", "ref", "reference", "référence", "num", "numero", "numéro", "tel", "telephone",
-                    "téléphone", "index"}
+                    "téléphone", "index", "no", "nro", "ip", "mac", "email", "mail", "phone", "contact"}
+PERIODES = {"annee", "année", "year", "mois", "month", "jour", "day"}      # 2026 ou 12 : une date, pas une quantité
 
 
 def en_ligne() -> bool:
@@ -24,6 +25,19 @@ def _colonnes_en_texte(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _memes_noms(df: pd.DataFrame) -> pd.DataFrame:
+    """« 4-jours-500F » et « 4-jours-500f » sont le même produit : on garde l'écriture la plus fréquente."""
+    for c in df.select_dtypes("object").columns:
+        textes = df[c].map(lambda v: isinstance(v, str))
+        if est_identifiant(c) or not textes.any() or df[c].nunique() > max(50, len(df) // 3):
+            continue
+        propres = df.loc[textes, c].str.strip()
+        cles = propres.str.casefold()
+        if cles.nunique() < df.loc[textes, c].nunique():
+            df.loc[textes, c] = cles.map(propres.groupby(cles).agg(lambda s: s.value_counts().index[0]))
+    return df
+
+
 def charger_fichier(fichier) -> tuple[pd.DataFrame, int]:
     """Renvoie les données et le nombre de lignes CSV illisibles, donc ignorées."""
     nom = fichier.name.lower()
@@ -31,9 +45,9 @@ def charger_fichier(fichier) -> tuple[pd.DataFrame, int]:
         ignorees = []
         df = pd.read_csv(fichier, sep=None, encoding="utf-8-sig", engine="python",
                          on_bad_lines=lambda ligne: ignorees.append(ligne))   # None → ligne ignorée
-        return _colonnes_en_texte(df), len(ignorees)
+        return _memes_noms(_colonnes_en_texte(df)), len(ignorees)
     if nom.endswith((".xlsx", ".xls")):
-        return _colonnes_en_texte(pd.read_excel(fichier)), 0
+        return _memes_noms(_colonnes_en_texte(pd.read_excel(fichier))), 0
     raise ValueError("Format non supporté : utilise un fichier CSV ou Excel.")
 
 
@@ -79,32 +93,48 @@ def trouver_dates(df: pd.DataFrame) -> tuple[str, pd.Series] | tuple[None, None]
 
 
 def est_montant(colonne: str) -> bool:
-    return any(m in colonne.lower() for m in MOTS_MONTANT)
+    return any(m in colonne.lower() for m in MOTS_MONTANT) or "ca" in re.split(r"[\W_]+", colonne.lower())
 
 
 def est_identifiant(colonne: str) -> bool:
-    return bool(MOTS_IDENTIFIANT & set(re.split(r"[\W_]+", colonne.lower())))
+    """Numéro, code, téléphone, adresse IP… : ça désigne une ligne, ça ne s'additionne pas."""
+    nom = colonne.lower().strip()
+    return (nom in PERIODES or nom.startswith(("#", "n°", "nº", "unnamed")) or not re.search(r"[^\W_]", nom)
+            or bool(MOTS_IDENTIFIANT & set(re.split(r"[\W_]+", nom))))
+
+
+def _numero_de_ligne(serie: pd.Series) -> bool:
+    """1, 2, 3, 4… ou des numéros qui montent sans cesse (tickets, reçus), quel que soit le nom de la colonne."""
+    valeurs = serie.dropna()
+    if len(valeurs) < 10 or not (valeurs % 1 == 0).all():
+        return False
+    ecarts = valeurs.diff().dropna()
+    ecarts = ecarts if ecarts.iloc[0] > 0 else -ecarts
+    return bool((ecarts == 1).all() or (len(valeurs) >= 30 and (ecarts > 0).all()))
 
 
 def colonnes_numeriques(df: pd.DataFrame) -> list[str]:
     """Colonnes que l'on peut additionner, la plus probable pour le chiffre d'affaires en premier.
-    Un prix unitaire ne s'additionne pas : il est écarté dès qu'il existe une autre colonne."""
+    Un prix ne s'additionne pas s'il y a une quantité ou un vrai montant à côté. S'il est seul,
+    chaque ligne est une vente à ce prix : on additionne les prix."""
     def rang(col: str) -> int:
         nom = col.lower()
-        if est_identifiant(col):
-            return 4
         if any(m in nom for m in ("cout", "coût", "achat", "remise", "depense", "dépense", "taxe")):
             return 2
         if any(m in nom for m in ("benefice", "bénéfice", "marge")):
             return 1
         return 0 if est_montant(col) else 3
 
-    def unitaire(col: str) -> bool:
-        return "unit" in col.lower() or "prix" in col.lower() or "price" in col.lower()
+    def prix(col: str) -> bool:
+        return any(m in col.lower() for m in ("unit", "prix", "price"))
 
-    toutes = sorted(df.select_dtypes("number").columns, key=rang)
-    additionnables = [c for c in toutes if not unitaire(c) and not est_identifiant(c)]
-    return additionnables or toutes
+    nombres = df.select_dtypes("number").columns
+    choix = sorted((c for c in nombres if not est_identifiant(c) and (est_montant(c) or not _numero_de_ligne(df[c]))), key=rang)
+    sans_prix = [c for c in choix if not prix(c)]
+    quantite = any(m in c.lower() for c in df.columns for m in ("quantit", "qte", "qté", "qty"))
+    if quantite or any(rang(c) == 0 for c in sans_prix):
+        return sans_prix or choix
+    return choix
 
 
 def donnees_exemple() -> pd.DataFrame:
@@ -126,8 +156,8 @@ def donnees_exemple() -> pd.DataFrame:
 def trouver_categorie(df: pd.DataFrame, sauf: str | None = None) -> list[str]:
     """Colonnes utilisables pour un classement, les produits en premier."""
     choix = [c for c in df.select_dtypes(exclude=["number", "datetime"]).columns
-             if c != sauf and 2 <= df[c].nunique() <= max(50, len(df) // 3) and df[c].nunique() < max(len(df), 3)]
-    mots = ("produit", "article", "categorie", "catégorie", "product")
+             if c != sauf and not est_identifiant(c) and 2 <= df[c].nunique() <= max(50, len(df) // 3) and df[c].nunique() < max(len(df), 3)]
+    mots = ("produit", "article", "categorie", "catégorie", "product", "profil", "forfait", "service", "designation", "désignation")
     return sorted(choix, key=lambda c: not any(m in c.lower() for m in mots))
 
 

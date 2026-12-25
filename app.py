@@ -138,7 +138,7 @@ ACCENTS = {"categorie": "catégorie", "cout": "coût", "benefice": "bénéfice",
 
 def joli(colonne: str) -> str:
     """montant_total_fcfa → Montant total"""
-    mots = [m for m in colonne.replace("_", " ").split() if m.lower() not in ("fcfa", "cfa", "xof")]
+    mots = [m for m in re.sub(r"[(]\s*(fcfa|cfa|xof)\s*[)]", " ", colonne.replace("_", " "), flags=re.I).split() if m.lower() not in ("fcfa", "cfa", "xof")]
     texte = " ".join(ACCENTS.get(m.lower(), m) for m in mots) or colonne
     return texte[0].upper() + texte[1:]
 
@@ -411,11 +411,11 @@ COMPTEUR = """<script>
 </script>"""
 
 
-def anime(valeur) -> str:
-    """Un nombre court (59,2 M) prêt à être animé."""
+def anime(valeur, exact: bool = False) -> str:
+    """Un nombre court (59,2 M), ou exact au franc près, prêt à être animé."""
     if pd.isna(valeur):
         return "—"
-    texte = court(valeur)
+    texte = nombre(valeur) if exact else court(valeur)
     chiffres, _, lettre = texte.partition("\u00a0M") if "\u00a0M" in texte else (texte, "", "")
     suffixe = texte[len(chiffres):]
     brut = chiffres.replace("\u00a0", "").replace(",", ".")
@@ -507,7 +507,7 @@ def page_ensemble(df: pd.DataFrame) -> None:
 
     def kpi(nom: str, valeur, calcul, unite: str = "", grande: bool = False, mini: str = "") -> None:
         st.html(f'<p class="nom">{escape(nom)}</p><strong class="valeur{" grande" if grande else ""}" '
-                f'title="{"" if pd.isna(valeur) else nombre(valeur)}">{anime(valeur)} <small>{unite}</small></strong>{puce(calcul)}{mini}')
+                f'title="{"" if pd.isna(valeur) else nombre(valeur)}">{anime(valeur, exact=grande)} <small>{unite}</small></strong>{puce(calcul)}{mini}')
 
     groupes = None
     if date_col:
@@ -515,7 +515,8 @@ def page_ensemble(df: pd.DataFrame) -> None:
 
     gauche, droite = st.columns([1.7, 1], gap="small")
     with gauche, st.container(key="carte_total", height="stretch"):
-        kpi(joli(montant) if "total" in montant.lower() else f"Total {joli(montant).lower()}", choix[montant].sum(), lambda d: d[montant].sum(), unite, grande=True)
+        prix_seul = any(m in montant.lower() for m in ("prix", "price"))      # chaque ligne est une vente à ce prix
+        kpi("Total des ventes" if prix_seul else joli(montant) if "total" in montant.lower() else f"Total {joli(montant).lower()}", choix[montant].sum(), lambda d: d[montant].sum(), unite, grande=True)
         if date_col:
             if mois is None and periodes.nunique() > 1:
                 serie = choix.groupby(periodes)[montant].sum()
@@ -523,9 +524,9 @@ def page_ensemble(df: pd.DataFrame) -> None:
                 x = [MOIS_COURTS[p.month - 1] if une_annee else nom_mois(p) for p in serie.index]
             else:
                 serie = choix.groupby(dates[choix.index].dt.normalize())[montant].sum()
-                x = [f"{j.day} {MOIS[j.month - 1]}" for j in serie.index]
+                x = [f"{j.day} {(MOIS_COURTS if TELEPHONE else MOIS)[j.month - 1].lower()}" for j in serie.index]
             fig = habiller(courbe(x, serie.tolist(), unite), 200 if TELEPHONE else 310)
-            fig.update_xaxes(nticks=5 if TELEPHONE else 7, tickangle=0)
+            fig.update_xaxes(nticks=4 if TELEPHONE else 7, tickangle=0)
             st.plotly_chart(fig, width="stretch", config=SANS_BARRE)
         elif classement is not None:
             haut = classement.head(8)

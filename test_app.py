@@ -271,6 +271,44 @@ def test_reponse_sans_code_et_avec_unite(monkeypatch):
     assert [m.value for m in at.markdown if m.value.startswith("**")] == ["**11\u00a0FCFA**"] + [f"**{v}**" for v in range(12, 17)]
 
 
+@pytest.mark.parametrize("colonnes, attendu", [
+    ({"#": range(1, 41), "Prix (FCFA)": [100, 200] * 20}, "Prix (FCFA)"),                     # vrai cas : tickets Wi-Fi
+    ({"N°": range(1, 41), "produit": ["a", "b"] * 20, "Prix": [100, 200] * 20}, "Prix"),
+    ({"Vente": ["x"] * 40, "Ticket": range(9001, 9081, 2), "prix_vente": [5, 7] * 20}, "prix_vente"),
+    ({"prix_unitaire": [100, 200] * 20, "quantite": [1, 3] * 20}, "quantite"),
+    ({"prix": [100, 200] * 20, "montant": [100, 600] * 20}, "montant"),
+    ({"montant_recu": [100, 600] * 20, "telephone": [70112233, 5] * 20}, "montant_recu"),
+    ({"annee": [2026] * 40, "CA": range(100, 140)}, "CA"),
+    ({"#": range(1, 41), "ville": ["A", "B"] * 20}, None),
+    ({"montant": range(1, 41)}, "montant"),
+])
+def test_colonne_additionnee(colonnes, attendu):
+    """Un numéro de ligne, un téléphone ou une année ne s'additionnent jamais."""
+    assert next(iter(colonnes_numeriques(pd.DataFrame(colonnes))), None) == attendu
+
+
+def test_rapport_de_tickets_wifi(monkeypatch):
+    """Fichier d'un vrai vendeur (données refaites) : l'accueil montrait la somme des numéros de ligne."""
+    n = 60
+    lignes = "\n".join(f'{i},2026-12-{1 + i % 24:02},c{i}x,{"2-heures-100F" if i % 9 == 0 else "1-jour-100f" if i % 4 == 0 else "2-heures-100f"},100,10.5.50.{i},AA:BB:{i % 20}'
+                       for i in range(1, n + 1))
+    f = io.BytesIO(("#,Date,Utilisateur,Profil,Prix (FCFA),IP,MAC\n" + lignes).encode("utf-8-sig"))
+    f.name = "r.csv"
+    df, _ = charger_fichier(f)
+    assert set(df["Profil"]) == {"2-heures-100f", "1-jour-100f"}
+    assert df["Utilisateur"].nunique() == n
+    assert not {"IP", "MAC"} & set(donnees.trouver_categorie(df))
+    assert donnees.trouver_categorie(df)[0] == "Profil"
+    _, textes = ouvrir(df)
+    assert "Total des ventes" in textes and "6\u00a0000</span>" in textes and "FCFA" in textes
+    assert "1\u00a0830" not in textes
+    recu = []
+    questions.repondre(df, "Total ?", lambda m: recu.append(m[0]["content"]) or 'SELECT SUM("Prix (FCFA)") FROM ventes')
+    assert "10.5.50" not in recu[0] and "AA:BB" not in recu[0] and "c12x" not in recu[0] and "2-heures-100f" in recu[0]
+    chiffres = json.loads(equipe._chiffres_de_reference(df))
+    assert chiffres["total_Prix (FCFA)"] == 6000 and "10.5.50" not in str(chiffres) and "AA:BB" not in str(chiffres)
+
+
 def test_echec_du_rapport_affiche(monkeypatch):
     def echec(df):
         raise model.IAIndisponible("quota épuisé")

@@ -11,7 +11,7 @@ import threading
 import duckdb
 import pandas as pd
 
-from donnees import trouver_dates
+from donnees import est_identifiant, trouver_dates
 
 DUREE_MAX = 10          # secondes pour une requête
 LIGNES_MAX = 1000
@@ -66,6 +66,10 @@ def consigne(base: duckdb.DuckDBPyConnection, question: str) -> str:
     for nom, genre in base.execute("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'ventes' "
                                    "ORDER BY ordinal_position").fetchall()[:60]:
         cite = '"' + nom.replace('"', '""') + '"'
+        if est_identifiant(nom) or (genre == "VARCHAR" and base.execute(
+                f"SELECT count(DISTINCT {cite}) > greatest(50, count(*) / 2) FROM ventes").fetchone()[0]):
+            colonnes.append(f"{cite} {genre}")       # codes, téléphones, adresses IP… : aucun exemple n'est envoyé à l'IA
+            continue
         valeurs = [str(v)[:40] for (v,) in base.execute(
             f"SELECT {cite} FROM ventes WHERE {cite} IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 8").fetchall()]
         colonnes.append(f"{cite} {genre}, exemples : {json.dumps(valeurs, ensure_ascii=False)}")
