@@ -11,5 +11,6 @@ wheels/
 
 # Secrets et fichiers produits par l'application
 .env
+.streamlit/secrets.toml
 *.log
 exports/

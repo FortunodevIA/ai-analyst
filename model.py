@@ -1,8 +1,7 @@
 # =============================================================
 #  model.py – la partie "IA" de l'application
 #  1. demander_ia()       : envoie un message à Groq, puis à OpenRouter si Groq refuse
-#  2. configurer_modele() : branche demander_ia() à PandasAI
-#  3. poser_question()    : pose une question sur un DataFrame
+#  2. poser_question()    : pose une question sur un DataFrame
 # =============================================================
 
 import os
@@ -11,9 +10,10 @@ import time
 
 import litellm
 import pandas as pd
-import pandasai as pai
 from dotenv import load_dotenv
-from pandasai_litellm.litellm import LiteLLM
+
+import questions
+from donnees import en_ligne
 
 FICHIER_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 litellm.drop_params = True     # retire les paramètres que le modèle refuse (comme temperature)
@@ -76,6 +76,9 @@ def expliquer_erreur(erreur: Exception) -> str:
         return "modèle introuvable, vérifie son nom dans le fichier .env."
     if isinstance(erreur, (litellm.APIConnectionError, litellm.Timeout)):
         return "connexion impossible, vérifie ta connexion Internet."
+    if en_ligne():       # le détail technique reste dans le journal du serveur
+        print(f"[IA] erreur inattendue : {type(erreur).__name__} : {str(erreur)[:300]}")
+        return "erreur inattendue, réessayez dans un instant."
     return f"erreur inattendue ({type(erreur).__name__}) : {str(erreur)[:300]}"
 
 
@@ -107,34 +110,9 @@ def demander_ia(messages: list[dict]) -> str:
     raise IAIndisponible("L'IA est indisponible. " + " ".join(echecs))
 
 
-class IAPandas(LiteLLM):
-    """Fait passer PandasAI par demander_ia()."""
-
-    def call(self, instruction, _=None) -> str:
-        return demander_ia([{"role": "user", "content": instruction.to_string()}])
-
-
-def configurer_modele() -> None:
-    """Branche l'IA à PandasAI. À appeler une seule fois au démarrage."""
-    # Un seul nouvel essai si le code généré est faux, pour économiser le quota
-    pai.config.set({"llm": IAPandas(model="groq-puis-openrouter"), "max_retries": 1})
-
-
 def poser_question(df: pd.DataFrame, question: str) -> dict:
-    """Pose une question en langage naturel sur df."""
-    # Contournement d'un bug de PandasAI qui double le chemin des graphiques
-    os.makedirs("exports/charts/exports/charts", exist_ok=True)
-    agent = pai.Agent(df)
+    """Pose une question en langage naturel sur df (voir questions.py)."""
     try:
-        reponse = agent.chat(question)
+        return questions.repondre(df, question, demander_ia)
     except Exception as e:
         return {"type": "string", "valeur": f"⚠️ {expliquer_erreur(e)}", "code": None}
-
-    if getattr(reponse, "type", None) == "error":
-        return {"type": "string", "code": getattr(reponse, "last_code_executed", None),
-                "valeur": "⚠️ Le calcul généré par l'IA a échoué : reformule ta question plus simplement."}
-    return {
-        "type": getattr(reponse, "type", "string"),
-        "valeur": getattr(reponse, "value", reponse),
-        "code": getattr(reponse, "last_code_executed", None),
-    }

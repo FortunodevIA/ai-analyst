@@ -11,7 +11,7 @@ Discutez avec vos données en langage naturel et obtenez un tableau de bord vér
 ## Fonctionnalités
 
 - **Chargement des données** : fichier CSV ou Excel, ou table d'une base de données (SQLite, PostgreSQL… via SQLAlchemy).
-- **Chat avec les données** : questions en langage naturel, réponses en texte, tableau ou graphique (PandasAI).
+- **Chat avec les données** : questions en langage naturel, réponses en texte, tableau ou graphique. L'IA n'écrit qu'une requête SQL de lecture, exécutée dans une base DuckDB isolée.
 - **Analyse complète par 3 agents IA** (CrewAI) :
   - indicateurs clés (KPI) avec un statut de vérification : **JUSTE**, **CORRIGÉ** ou **NON VÉRIFIABLE** ;
   - graphiques interactifs (Plotly) ;
@@ -27,7 +27,7 @@ Discutez avec vos données en langage naturel et obtenez un tableau de bord vér
 Données (CSV / Excel / SQL)
         │
         ▼
-     DataFrame ───────────────► Chat PandasAI (questions en langage naturel)
+     DataFrame ───────────────► Chat (questions en langage naturel → SQL)
         │
         ▼
 ┌───────────────────────── Équipe CrewAI ─────────────────────────┐
@@ -55,7 +55,7 @@ Tableau de bord Streamlit : KPI · graphiques · rapport · recommandations
 
 ## Technologies
 
-Python 3.11 · Streamlit · PandasAI · CrewAI · LiteLLM · Pydantic · Plotly · pandas · SQLAlchemy · uv
+Python 3.11 · Streamlit · DuckDB · CrewAI · LiteLLM · Pydantic · Plotly · pandas · SQLAlchemy · uv
 
 ---
 
@@ -106,7 +106,8 @@ ai-analyst/
 ├── static/             # Polices et photos
 ├── test_app.py         # Tests sans appel à l'IA
 ├── equipe.py           # Équipe CrewAI : outils, 3 agents, tâches, conversion JSON
-├── model.py            # Configuration du LLM et questions à PandasAI
+├── model.py            # Appels à l'IA : Groq, puis OpenRouter
+├── questions.py        # Question → requête SQL, exécutée dans une base isolée
 ├── donnees.py          # Chargement des fichiers et des tables SQL
 ├── schema.py           # Modèles Pydantic (contrat entre les agents et l'interface)
 ├── .streamlit/
@@ -130,11 +131,25 @@ Les versions gratuites sont limitées en nombre de requêtes par jour et, pour G
 
 ---
 
+## Mise en ligne (gratuite)
+
+1. Sur [share.streamlit.io](https://share.streamlit.io), connectez-vous avec GitHub, puis **Create app** : dépôt `ai-analyst`, branche `main`, fichier `app.py`.
+2. Dans **Advanced settings**, choisissez Python 3.11 et collez vos clés dans **Secrets** :
+
+```toml
+GROQ_API_KEY = "votre-cle"
+OPENROUTER_API_KEY = "votre-cle"
+```
+
+Sans fichier `.env`, l'application passe seule en mode public. N'écrivez jamais une clé dans le dépôt.
+
+---
+
 ## Limites
 
 - Les graphiques utilisent une colonne catégorielle et une colonne numérique (somme par catégorie).
 - Une analyse complète prend environ une minute et consomme des crédits API.
-- L'application déployée en ligne ne peut pas lire une base SQLite située sur l'ordinateur de l'utilisateur : utilisez un fichier ou une base accessible sur Internet.
+- En ligne, la connexion à une base de données est désactivée, et chaque visite est limitée à 10 questions et 2 rapports.
 
 ---
 

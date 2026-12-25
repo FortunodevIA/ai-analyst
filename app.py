@@ -18,8 +18,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from donnees import (charger_fichier, charger_table, colonnes_finances, colonnes_numeriques, convertir_dates, donnees_exemple, est_montant,
-                     lister_tables, trouver_categorie, trouver_dates)
+from donnees import (charger_fichier, charger_table, colonnes_finances, colonnes_numeriques, convertir_dates, donnees_exemple, en_ligne,
+                     est_montant, lister_tables, trouver_categorie, trouver_dates)
 
 DOSSIER = Path(__file__).parent
 NUIT, TEXTE = "#0B1F47", "#37415A"
@@ -37,6 +37,7 @@ CARTES = [("etapes", "photo", "total", "lignes", "moyenne", "classement", "semai
 # Couleurs des parts : distinctes aussi pour les daltoniens (contrôlées), toujours dans cet ordre
 SERIES = ["#1F4FA3", "#C2851C", "#0B8062", "#C2472C", "#7E4AA8"]
 SANS_BARRE = {"displayModeBar": False}
+LIMITES = {"questions": 10, "rapports": 2}       # par visite, quand l'app est en ligne : l'IA gratuite est partagée
 
 st.set_page_config(page_title="FORTUNO", page_icon=str(DOSSIER / "images/logo.png"), layout="wide")
 
@@ -111,10 +112,7 @@ def prechauffer() -> Future:
 
 def travail_question(df: pd.DataFrame, question: str) -> dict:
     import model
-    model.configurer_modele()
-    # Un tableau devient un beau graphique dans la page ; une image toute faite, non
-    return model.poser_question(df, question + " (Pour une répartition, un classement ou une évolution, "
-                                               "renvoie un tableau de type dataframe, jamais une image.)")
+    return model.poser_question(df, question)
 
 
 def travail_rapport(df: pd.DataFrame):
@@ -170,6 +168,23 @@ def utiliser(df: pd.DataFrame, nom: str, ignorees: int = 0) -> None:
     if etat.page == "Mes données":
         etat.page = "Accueil"
     st.rerun()
+
+
+def permis(quoi: str) -> bool:
+    """En ligne, chaque visiteur a un nombre limité de demandes à l'IA."""
+    if not en_ligne():
+        return True
+    faits = etat.setdefault("demandes", {}).get(quoi, 0)
+    if faits >= LIMITES[quoi]:
+        return False
+    etat.demandes[quoi] = faits + 1
+    return True
+
+
+def confidentialite() -> None:
+    if en_ligne():
+        st.html('<p class="note">Votre fichier n\'est pas enregistré. Si vous utilisez l\'IA, des extraits et des totaux sont envoyés '
+                "à Groq ou à OpenRouter : ne chargez rien de confidentiel.</p>")
 
 
 def chargeur(cle: str) -> None:
@@ -420,6 +435,7 @@ def page_bienvenue() -> None:
         with b:
             if st.button("Voir un exemple", key="exemple", icon=":material/visibility:"):
                 utiliser(donnees_exemple(), "Exemple (ventes fictives)")
+        confidentialite()
     with droite, st.container(key="carte_photo", height="stretch"):
         st.html('<p class="nom">Pensé pour votre commerce<small>Vos chiffres, expliqués simplement.</small></p>')
 
@@ -441,6 +457,7 @@ def page_sans_donnees() -> None:
         with b:
             if st.button("Voir un exemple", key="exemple", icon=":material/visibility:"):
                 utiliser(donnees_exemple(), "Exemple (ventes fictives)")
+        confidentialite()
 
 
 @st.fragment      # changer un filtre ne recalcule que cette page
@@ -552,13 +569,8 @@ def page_ensemble(df: pd.DataFrame) -> None:
 # -------------------------------------------------------------
 # Page 2 : Mes données
 # -------------------------------------------------------------
-def page_donnees() -> None:
-    titre("Mes données", "Chargez un fichier CSV ou Excel, ou connectez une base de données.")
-    gauche, droite = st.columns([1, 1.7], gap="small")
-    with gauche, st.container(key="carte_fichier", height="stretch"):
-        st.html('<p class="nom">Un fichier<small>CSV ou Excel</small></p>')
-        chargeur("fichier_donnees")
-    with droite, st.container(key="carte_base", height="stretch"):
+def carte_base(zone) -> None:
+    with zone, st.container(key="carte_base", height="stretch"):
         st.html('<p class="nom">Une base de données<small>Par exemple SQLite, si vous en avez une</small></p>')
         url = st.text_input("Adresse de la base", placeholder="sqlite:////home/moi/ma_base.db")
         if url:
@@ -570,6 +582,18 @@ def page_donnees() -> None:
             else:
                 if charge is not None:
                     utiliser(charge, table)
+
+
+def page_donnees() -> None:
+    public = en_ligne()
+    titre("Mes données", "Chargez un fichier CSV ou Excel" + ("." if public else ", ou connectez une base de données."))
+    gauche, droite = (st.container(), None) if public else st.columns([1, 1.7], gap="small")
+    with gauche, st.container(key="carte_fichier", height="stretch"):
+        st.html('<p class="nom">Un fichier<small>CSV ou Excel</small></p>')
+        chargeur("fichier_donnees")
+        confidentialite()
+    if not public:       # en ligne, cette adresse donnerait accès au réseau et aux fichiers du serveur
+        carte_base(droite)
     if "df" in etat:
         df = etat.df
         date_col, dates = trouver_dates(df)
@@ -668,7 +692,11 @@ def page_discussion(df: pd.DataFrame, question: str | None) -> None:
     avatars = {"user": ":material/person:", "assistant": ":material/auto_awesome:"}
     if question and "question_en_cours" not in etat:
         etat.messages.append({"role": "user", "contenu": question})
-        etat.question_en_cours = atelier().submit(travail_question, df, question)
+        if permis("questions"):
+            etat.question_en_cours = atelier().submit(travail_question, df, question)
+        else:
+            etat.messages.append({"role": "assistant", "contenu": {"type": "string", "code": None, "valeur":
+                f"Vous avez posé vos {LIMITES['questions']} questions d'essai. L'IA gratuite est partagée entre tous les visiteurs : revenez plus tard."}})
     zone = st.empty()
     if etat.messages:
         zone.empty()
@@ -789,7 +817,11 @@ def rapport_ia(df: pd.DataFrame) -> None:
     if "rapport_en_cours" not in etat:
         if st.button("Refaire l'analyse" if etat.get("plan") else "Lancer l'analyse complète", type="primary",
                      key="lancer", icon=":material/auto_awesome:"):
-            etat.rapport_en_cours = atelier().submit(travail_rapport, df)
+            if permis("rapports"):
+                etat.rapport_en_cours = atelier().submit(travail_rapport, df)
+            else:
+                etat.erreur_rapport = (f"Vous avez lancé vos {LIMITES['rapports']} analyses d'essai. "
+                                       "L'IA gratuite est partagée entre tous les visiteurs : revenez plus tard.")
             st.rerun()
     else:
         with st.container(key="carte_attente"), st.spinner("Les agents étudient vos données… Comptez environ une minute."):

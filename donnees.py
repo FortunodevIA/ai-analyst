@@ -1,5 +1,6 @@
 import random
 import re
+from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import create_engine, inspect
@@ -9,6 +10,12 @@ MOTS_MONTANT = ("chiffre", "montant", "total", "vente", "revenu", "recette", "pr
                 "benefice", "bénéfice", "marge", "cout", "coût")
 MOTS_IDENTIFIANT = {"id", "code", "ref", "reference", "référence", "num", "numero", "numéro", "tel", "telephone",
                     "téléphone", "index"}
+
+
+def en_ligne() -> bool:
+    """Vrai sur un serveur public : le fichier .env n'existe que sur l'ordinateur du développeur.
+    L'app y est plus stricte (pas de base de données, nombre de questions limité)."""
+    return not (Path(__file__).parent / ".env").exists()
 
 
 def _colonnes_en_texte(df: pd.DataFrame) -> pd.DataFrame:

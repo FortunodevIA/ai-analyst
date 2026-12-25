@@ -13,8 +13,10 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import donnees
 import equipe
 import model
+import questions
 from donnees import charger_fichier, colonnes_numeriques, convertir_dates
 from schema import KPI, Graphique, PlanDashboard
 
@@ -136,18 +138,62 @@ def test_message_si_tout_echoue(monkeypatch):
 
 
 def test_question_passe_par_le_relais(monkeypatch):
-    """Le vrai PandasAI exécute le code renvoyé par la fausse IA."""
+    """L'IA (remplacée ici) écrit une requête ; une requête fausse est corrigée une seule fois."""
     recus = []
 
     def fausse_ia(messages):
-        recus.append(messages)
-        table = re.search(r'table_name="([^"]+)"', messages[0]["content"])[1]
-        return (f"```python\ndf = execute_sql_query('SELECT SUM(montant) AS t FROM {table}')\n"
-                "result = {'type': 'number', 'value': int(df.iloc[0, 0])}\n```")
+        recus.append(list(messages))
+        return "```sql\nSELECT SUM(prix) FROM ventes\n```" if len(recus) == 1 else 'SELECT SUM("montant") AS total FROM ventes;'
     monkeypatch.setattr(model, "demander_ia", fausse_ia)
-    model.configurer_modele()
-    reponse = model.poser_question(pd.DataFrame({"montant": [100, 80, 50]}), "Total ?")
-    assert reponse["valeur"] == 230 and len(recus) == 1
+    reponse = model.poser_question(pd.DataFrame({"date": ["01/02/2026", "02/02/2026", "x"], "montant": [100, 80, 50]}), "Total ?")
+    assert reponse["type"] == "number" and reponse["valeur"] == 230 and len(recus) == 2
+    assert '"montant" BIGINT' in recus[0][0]["content"] and '"date" TIMESTAMP' in recus[0][0]["content"]
+
+
+@pytest.mark.parametrize("sql, genre, valeur", [
+    ("SELECT ville, SUM(montant) AS montant_total FROM ventes GROUP BY 1 ORDER BY 2 DESC", "dataframe", [["B", 80], ["A", 60]]),
+    ("SELECT 'Vos données ne le disent pas.' AS reponse", "string", "Vos données ne le disent pas."),
+    ("WITH v AS (SELECT * FROM ventes) SELECT COUNT(*) FROM v", "number", 3),
+    ("SELECT montant FROM ventes WHERE ville = 'Z'", "string", "Je n'ai rien trouvé dans vos ventes pour cette question."),
+])
+def test_formes_de_reponse(sql, genre, valeur):
+    df = pd.DataFrame({"ville": ["A", "B", "A"], "montant": [10, 80, 50]})
+    r = questions.repondre(df, "?", lambda messages: sql)
+    assert r["type"] == genre and (r["valeur"].values.tolist() if genre == "dataframe" else r["valeur"]) == valeur
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM '/etc/passwd'", "SELECT * FROM glob('/*')",
+    "SELECT * FROM read_csv('https://example.com/a.csv')", "SELECT getenv('GROQ_API_KEY')", "COPY ventes TO '/tmp/vol.csv'",
+    "SET enable_external_access = true", "SELECT 1; SELECT 2", "DROP TABLE ventes", "INSTALL httpfs", "ATTACH '/tmp/a.db'",
+    "PRAGMA database_list", "SELECT repeat('x', 2000000000)", "import os; result = os.environ", "SELECT * FROM df", ""])
+def test_requete_dangereuse_refusee(sql):
+    """Un visiteur ne peut lire ni les fichiers ni les clés du serveur, même si l'IA lui obéit."""
+    base = questions.ouvrir_base(pd.DataFrame({"montant": [1]}))
+    with pytest.raises(questions.RequeteRefusee):
+        questions.executer(base, sql)
+
+
+def test_mode_en_ligne(monkeypatch):
+    """En ligne : pas de base de données, un avertissement, et des demandes limitées."""
+    df = pd.DataFrame({"ville": ["A", "B", "A"], "montant": [1, 2, 3]})
+    monkeypatch.setattr(model, "poser_question", lambda df, q: {"type": "number", "valeur": 7, "code": None})
+    monkeypatch.setattr(donnees, "en_ligne", lambda: False)
+    at, _ = ouvrir(df, page="Mes données")
+    assert at.text_input
+    monkeypatch.setattr(donnees, "en_ligne", lambda: True)
+    at, textes = ouvrir(df, page="Mes données")
+    assert not at.text_input and "pas enregistré" in textes
+    at.session_state["demandes"] = {"questions": 9, "rapports": 2}
+    at.button(key="nav_2").click().run()
+    at.chat_input[0].set_value("Total ?").run()
+    assert any("**7**" in m.value for m in at.markdown)
+    at.chat_input[0].set_value("Encore ?").run()
+    assert not at.exception and any("questions d'essai" in m.value for m in at.markdown)
+    monkeypatch.setattr(equipe, "lancer_analyse", lambda df: pytest.fail("limite dépassée"))
+    at.button(key="nav_3").click().run()
+    at.button(key="lancer").click().run()
+    assert any("analyses d'essai" in e.value for e in at.error)
 
 
 def test_texte_envoye_reste_court():

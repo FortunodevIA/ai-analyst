@@ -5,9 +5,8 @@ description = "AI Analyst - Parle a tes donnees"
 requires-python = ">=3.11"
 dependencies = [
     "streamlit",
-    "pandas",
-    "pandasai",
-    "pandasai-litellm",
+    "pandas<3",
+    "duckdb",
     "crewai",
     "litellm",
     "pydantic",
@@ -16,6 +15,10 @@ dependencies = [
     "python-dotenv",
     "openpyxl",
 ]
+
+[project.optional-dependencies]
+notebook = ["pandasai", "pandasai-litellm", "matplotlib", "seaborn"]      # ancien notebook et dashboard.py
+tests = ["pytest"]
 
 [tool.uv]
 package = false
