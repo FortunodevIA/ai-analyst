@@ -184,6 +184,7 @@ def test_mode_en_ligne(monkeypatch):
     monkeypatch.setattr(donnees, "en_ligne", lambda: True)
     at, textes = ouvrir(df, page="Mes données")
     assert not at.text_input and "pas enregistré" in textes
+    assert any("stToolbar" in h.proto.body for h in at.get("html"))
     at.session_state["demandes"] = {"questions": 9, "rapports": 2}
     at.button(key="nav_2").click().run()
     at.chat_input[0].set_value("Total ?").run()

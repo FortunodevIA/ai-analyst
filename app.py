@@ -81,6 +81,13 @@ def feuille_de_style(modifie: float) -> str:
 
 
 st.html(f"<style>{feuille_de_style((DOSSIER / 'style.css').stat().st_mtime)}</style>")
+if en_ligne():      # l'hébergeur ajoute « Fork » en haut et deux boutons en bas à droite : on leur laisse la place
+    st.html("""<style>[data-testid="stToolbar"] { display: none; }
+        @media (max-width: 900px) {
+            .st-key-nav { bottom: 58px; }
+            .st-key-saisie { bottom: 132px; }
+            [data-testid="stMainBlockContainer"] { padding-bottom: 142px; }
+        }</style>""")
 
 etat = st.session_state
 TELEPHONE = "Mobi" in (st.context.headers.get("User-Agent") or "")      # graphiques plus compacts
